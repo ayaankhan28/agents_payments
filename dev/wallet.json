@@ -1,0 +1,75 @@
+{
+  "user_001": {
+    "balance": 3751.61,
+    "transactions": [
+      {
+        "timestamp": 1774346141.966797,
+        "type": "credit",
+        "amount": 5000.0,
+        "description": "Initial wallet balance",
+        "reference_id": "INIT_001"
+      },
+      {
+        "timestamp": 1774346418.696775,
+        "type": "debit",
+        "amount": 50.0,
+        "description": "Test payment to generic merchant - Test Merchant",
+        "reference_id": "txn_1774346418_056a9bbf"
+      },
+      {
+        "timestamp": 1774346420.121793,
+        "type": "debit",
+        "amount": 130.0,
+        "description": "Payment for order ORD_000001",
+        "reference_id": "txn_1774346419_89a3da77"
+      },
+      {
+        "timestamp": 1774347760.780877,
+        "type": "debit",
+        "amount": 400.99,
+        "description": "Uber ride payment - Electronic City to Majestic - Uber",
+        "reference_id": "txn_1774347760_0061cc85"
+      },
+      {
+        "timestamp": 1774676531.607717,
+        "type": "debit",
+        "amount": 150.0,
+        "description": "UPI payment to ayaan.khan2812@oksbi - Ayaan Khan",
+        "reference_id": "txn_1774676531_9fc875e2"
+      },
+      {
+        "timestamp": 1774678839.1073751,
+        "type": "debit",
+        "amount": 70.0,
+        "description": "Payment for order ORD_000001",
+        "reference_id": "txn_1774678838_ea3084fc"
+      },
+      {
+        "timestamp": 1774717250.049396,
+        "type": "debit",
+        "amount": 235.0,
+        "description": "Payment for Invoice NXT/2025-26/0847 - Nexora Tech Solutions Pvt. Ltd.",
+        "reference_id": "txn_1774717249_f1614713"
+      },
+      {
+        "timestamp": 1774717304.697877,
+        "type": "debit",
+        "amount": 212.4,
+        "description": "Payment for Invoice INV-2026-0312 - NovaTech Solutions Pvt. Ltd.",
+        "reference_id": "txn_1774717304_5cf5f9f8"
+      }
+    ]
+  },
+  "user_002": {
+    "balance": 3500.5,
+    "transactions": [
+      {
+        "timestamp": 1774346141.966797,
+        "type": "credit",
+        "amount": 3500.5,
+        "description": "Initial wallet balance",
+        "reference_id": "INIT_002"
+      }
+    ]
+  }
+}

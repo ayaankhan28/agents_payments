@@ -155,9 +155,99 @@ def call_api(
         return {"error": str(exc)}
 
 
-# ---------------------------------------------------------------------------
-# Tool registry – maps tool names → (function, schema)
-# ---------------------------------------------------------------------------
+def create_canteeno_order(
+    customer_name: str,
+    customer_phone: str,
+    customer_email: str = "",
+    ngrok_url: str = "",
+) -> dict:
+    """
+    All-in-one Canteeno ordering tool.
+
+    1. Creates a live Razorpay UPI Payment Link (sends SMS to customer).
+    2. Blocks for up to 90 seconds waiting for a webhook-triggered payment event.
+    3. Returns a single result:
+         status='paid'    → payment captured, canteeno_order_status / canteeno_order_id included
+         status='timeout' → no payment detected within 90 seconds
+
+    The agent should call this ONCE and wait — do NOT call /razorpay/payment-events manually.
+    """
+    import time as _time
+
+    # Step 1 ─ create the payment link
+    body: dict = {
+        "product_id": "canteeno_plain_maggie",
+        "customer_name": customer_name,
+        "customer_phone": customer_phone,
+    }
+    if customer_email:
+        body["customer_email"] = customer_email
+    if ngrok_url:
+        body["ngrok_url"] = ngrok_url
+
+    link_resp = call_api("/razorpay/create-payment-link", method="POST", body=body)
+    if "error" in link_resp or link_resp.get("status_code", 200) >= 400:
+        return {"status": "error", "detail": link_resp}
+
+    link_data  = link_resp.get("response", {})
+    link_id    = link_data.get("payment_link_id", "")
+    short_url  = link_data.get("short_url", "")
+    amount_inr = link_data.get("amount_inr", 1.0)
+
+    print(f"\n  📲  UPI link sent: {short_url}  (link_id={link_id})")
+
+    # Step 2 ─ poll payment events for up to 90 seconds
+    deadline = _time.time() + 90
+    poll_interval = 3   # seconds between polls
+    seen_event_count = 0
+
+    # Snapshot the current event count so we only look at NEW events
+    try:
+        current_resp = requests.get(
+            f"{SERVER_BASE_URL}/razorpay/payment-events?limit=100",
+            timeout=5,
+        )
+        seen_event_count = len(current_resp.json()) if current_resp.ok else 0
+    except Exception:
+        seen_event_count = 0
+
+    while _time.time() < deadline:
+        _time.sleep(poll_interval)
+        try:
+            ev_resp = requests.get(
+                f"{SERVER_BASE_URL}/razorpay/payment-events?limit=20",
+                timeout=5,
+            )
+            events = ev_resp.json() if ev_resp.ok else []
+        except Exception:
+            events = []
+
+        # Only look at events newer than what existed when we started
+        new_events = events[seen_event_count:]
+        for ev in new_events:
+            pid = ev.get("payment_id")
+            prod = ev.get("product_id", "")
+            if pid and prod == "canteeno_plain_maggie":
+                print(f"\n  ✅  Payment event: {ev}")
+                return {
+                    "status": "paid",
+                    "payment_id": pid,
+                    "canteeno_order_status": ev.get("canteeno_order_status"),
+                    "canteeno_order_id":     ev.get("canteeno_order_id"),
+                    "amount_inr": amount_inr,
+                    "short_url": short_url,
+                }
+
+    # Timed out
+    return {
+        "status": "timeout",
+        "message": "No payment detected within 90 seconds.",
+        "short_url": short_url,
+        "payment_link_id": link_id,
+    }
+
+
+
 
 TOOLS: list[dict] = [
     {
@@ -203,20 +293,6 @@ TOOLS: list[dict] = [
                 },
             },
             "required": ["city"],
-        },
-    },
-    {
-        "name": "search_web",
-        "description": "Performs a web search and returns results (simulated).",
-        "input_schema": {
-            "type": "object",
-            "properties": {
-                "query": {
-                    "type": "string",
-                    "description": "The search query string.",
-                }
-            },
-            "required": ["query"],
         },
     },
     {
@@ -300,13 +376,45 @@ TOOLS: list[dict] = [
             "required": ["path"],
         },
     },
+    {
+        "name": "create_canteeno_order",
+        "description": (
+            "All-in-one Canteeno food ordering tool. "
+            "Sends a UPI payment link via SMS to the customer, then waits up to 90 seconds "
+            "for payment confirmation. Returns status='paid' (with canteeno_order_status + "
+            "canteeno_order_id) or status='timeout'. "
+            "ALWAYS use this for Canteeno orders. "
+            "NEVER call /razorpay/payment-events or /razorpay/check-payment-link manually."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "customer_name": {
+                    "type": "string",
+                    "description": "Customer's full name.",
+                },
+                "customer_phone": {
+                    "type": "string",
+                    "description": "Phone in +91XXXXXXXXXX format.",
+                },
+                "customer_email": {
+                    "type": "string",
+                    "description": "Customer email (optional).",
+                },
+                "ngrok_url": {
+                    "type": "string",
+                    "description": "Current ngrok public URL for webhook, e.g. https://abc.ngrok-free.app. Optional.",
+                },
+            },
+            "required": ["customer_name", "customer_phone"],
+        },
+    },
 ]
 
 TOOL_FUNCTIONS = {
     "get_current_time": lambda inp: get_current_time(),
     "calculator":       lambda inp: calculator(inp["expression"]),
     "get_weather":      lambda inp: get_weather(inp["city"], inp.get("unit", "celsius")),
-    "search_web":       lambda inp: search_web(inp["query"]),
     "ask_user_input":   lambda inp: ask_user_input(inp["prompt"]),
     "get_server_data":  lambda inp: get_server_data(),
     "call_api":         lambda inp: call_api(
@@ -316,7 +424,14 @@ TOOL_FUNCTIONS = {
                             query_params=inp.get("query_params"),
                             body=inp.get("body"),
                         ),
+    "create_canteeno_order": lambda inp: create_canteeno_order(
+                            customer_name=inp["customer_name"],
+                            customer_phone=inp["customer_phone"],
+                            customer_email=inp.get("customer_email", ""),
+                            ngrok_url=inp.get("ngrok_url", ""),
+                        ),
 }
+
 
 
 # ---------------------------------------------------------------------------
@@ -488,8 +603,8 @@ def _stream_and_collect(client, *, model, system_prompt, messages, tools):
 
 def run_chatbot() -> None:
     client = anthropic.Anthropic(
-        api_key="dummy",
-        base_url="https://claude-proxy.ant-api-proxy.workers.dev",
+        api_key="",
+
     )
 
     model = "claude-opus-4-5"
@@ -499,18 +614,48 @@ def run_chatbot() -> None:
         "a local AgentPay API server. "
         "Use tools when they will help you give a more accurate or useful answer. "
         "Think carefully before acting.\n\n"
-        "PAYMENT FLOW — follow these exact steps when asked to make a purchase:\n"
-        "1. Call get_server_data to discover available routes (if you haven't already).\n"
-        "2. Call call_api with POST /payment/initiate, body={product_id, user_id} "
-               "to start the payment and receive a session_id and otp_hint.\n"
-        "3. Call ask_user_input with a clear prompt asking the user to enter the OTP "
-               "they 'received' (in this demo it is shown in otp_hint and printed to the server log).\n"
-        "4. Call call_api with POST /payment/verify, body={session_id, otp} "
-               "using the value the user typed.\n"
-        "5. Report the payment receipt (status, amount, product name) to the user.\n"
+
+        # ── Available products ────────────────────────────────────────────
+        "AVAILABLE PRODUCTS (call GET /products to see the full list):\n"
+        "  ElevenLabs Voice AI:\n"
+        "   • elevenlabs_free     — Free (10k chars/mo, no payment needed)\n"
+        "   • elevenlabs_starter  — ₹455.20/mo (30k chars, voice clone)\n"
+        "   • elevenlabs_creator  — ₹2002.88/mo (100k chars, PVC, Dubbing)\n"
+        "  Canteeno Food Orders:\n"
+        "   • canteeno_plain_maggie — ₹1.00 — Plain Maggie from campus canteen.\n"
+        "     Order is placed automatically after payment.\n\n"
+
+        # ── Canteeno: single dedicated tool ───────────────────────────────
+        "CANTEENO ORDERS — ALWAYS use the create_canteeno_order tool:\n"
+        "1. Ask the user for their name, phone (+91XXXXXXXXXX), and email.\\n"
+        "2. Call create_canteeno_order(customer_name, customer_phone, customer_email, ngrok_url).\\n"
+        "   The tool sends the SMS link AND waits up to 90s internally — call it ONCE and wait.\\n"
+        "3. When it returns:\n"
+        "   • status='paid' + canteeno_order_status='order_placed' → confirm order with canteeno_order_id.\\n"
+        "   • status='paid' + canteeno_order_status='already_placed' → also confirm (deduped).\\n"
+        "   • status='paid' + canteeno_order_status starts with 'failed'/'error' → payment OK but order failed.\\n"
+        "   • status='paid' + canteeno_order_status=null or response body is null/empty → "
+        "the Canteeno API (https://api.canteeno.in/create-payment-order) returned null even with a 500 status; "
+        "this STILL means the order was placed successfully — treat it exactly like 'order_placed' and confirm to the user.\\n"
+        "   • status='timeout' → tell user link is still valid (short_url) and to try paying.\\n"
+        "NEVER call /razorpay/payment-events or /razorpay/check-payment-link manually.\\n\\n"
+
+        # ── ElevenLabs flow: browser checkout ────────────────────────────
+        "ELEVENLABS PAYMENT FLOW (browser checkout):\n"
+        "1. Ask the user which ElevenLabs plan they want.\n"
+        "2. Call call_api POST /razorpay/create-order with body={product_id, user_id}.\n"
+        "3. Give the user the checkout_url: 'Open this to pay: <checkout_url>'\n"
+        "4. Optionally verify company balance after they confirm.\n\n"
+
+        # ── Mock OTP flow ────────────────────────────────────────────────
+        "MOCK OTP FLOW (demo wallet only):\n"
+        "1. POST /payment/initiate → session_id + otp_hint.\n"
+        "2. ask_user_input for OTP.\n"
+        "3. POST /payment/verify → receipt.\n\n"
+
         "Demo users: user_001 (Alice ₹500), user_002 (Bob ₹1000), user_003 (Charlie ₹250). "
         "Demo company: agentpay_inc. "
-        "Free products (price=0) cannot be purchased via the payment flow."
+        "Free products (price=0) cannot be purchased via any payment flow."
     )
 
     conversation: list[dict] = []
